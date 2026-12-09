@@ -30,13 +30,10 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val STOP_REFRESH_INTERVAL_MS = 60_000L
@@ -58,7 +55,9 @@ class StopViewModel(
     private val _uiState = MutableStateFlow(StopUiState())
     val uiState: StateFlow<StopUiState> = _uiState.asStateFlow()
 
-    private var refreshJob: Job? = null
+    private val refreshLoop = VisibleRefreshLoop(viewModelScope, STOP_REFRESH_INTERVAL_MS) { initial ->
+        refresh(showLoading = initial)
+    }
 
     fun requestRemove() = _uiState.update { it.copy(confirmingRemove = true) }
 
@@ -73,27 +72,21 @@ class StopViewModel(
 
     override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
         super.onScreenShow(screen)
-        startRefresh()
+        refreshLoop.onShow()
     }
 
     override fun onScreenHide(screen: SimpleLightScreen<Unit>) {
         super.onScreenHide(screen)
-        refreshJob?.cancel()
-        refreshJob = null
+        refreshLoop.onHide()
     }
 
-    fun refreshNow() = startRefresh()
-
-    private fun startRefresh() {
-        refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
-            refresh(showLoading = true)
-            while (isActive) {
-                delay(STOP_REFRESH_INTERVAL_MS)
-                refresh(showLoading = false)
-            }
-        }
+    /** The tool left the foreground (home, app switch, screen off): stop polling. */
+    override fun onAppPause() {
+        super.onAppPause()
+        refreshLoop.onAppPause()
     }
+
+    fun refreshNow() = refreshLoop.refreshNow()
 
     private suspend fun refresh(showLoading: Boolean) {
         if (showLoading) _uiState.update { it.copy(loading = true) }

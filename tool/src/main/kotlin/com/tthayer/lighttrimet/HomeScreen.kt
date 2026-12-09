@@ -32,14 +32,11 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val REFRESH_INTERVAL_MS = 60_000L
@@ -60,7 +57,9 @@ class HomeViewModel(
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
-    private var refreshJob: Job? = null
+    private val refreshLoop = VisibleRefreshLoop(viewModelScope, REFRESH_INTERVAL_MS) { initial ->
+        refresh(showLoading = initial)
+    }
 
     init {
         viewModelScope.launch {
@@ -70,27 +69,21 @@ class HomeViewModel(
 
     override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
         super.onScreenShow(screen)
-        startRefresh()
+        refreshLoop.onShow()
     }
 
     override fun onScreenHide(screen: SimpleLightScreen<Unit>) {
         super.onScreenHide(screen)
-        refreshJob?.cancel()
-        refreshJob = null
+        refreshLoop.onHide()
     }
 
-    fun refreshNow() = startRefresh()
-
-    private fun startRefresh() {
-        refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
-            refresh(showLoading = true)
-            while (isActive) {
-                delay(REFRESH_INTERVAL_MS)
-                refresh(showLoading = false)
-            }
-        }
+    /** The tool left the foreground (home, app switch, screen off): stop polling. */
+    override fun onAppPause() {
+        super.onAppPause()
+        refreshLoop.onAppPause()
     }
+
+    fun refreshNow() = refreshLoop.refreshNow()
 
     private suspend fun refresh(showLoading: Boolean) {
         // Read the persisted list directly so the first fetch can't race the DataStore emission
